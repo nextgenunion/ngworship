@@ -1,157 +1,210 @@
-// Songbook service worker — offline-first app shell + data cache.
-// Bump CACHE_VERSION whenever shipped files change so clients pick up updates.
-const CACHE_VERSION = 'songbook-v1.0.1';
-
-// The core shell: without any one of these the app can't run at all, so
-// these are cached atomically — if even one fails, the whole install fails
-// and the OLD service worker (and its cache) stays in control until a
-// retry succeeds. This is intentional for the core shell.
-const CORE_SHELL = [
-  './',
-  './index.html',
-  './offline.html',
-  './manifest.json',
-  './css/style.css',
-  './js/app.js',
-  './config.js',
-  './lang/config.js',
-  './lang/eng.js',
-  './lang/mn.js',
-  './lang/kr.js',
-  './lang/mn2.js',
+// NGWorship v1: complete offline release cache.
+// The previous worker remains in control if any required asset fails to cache.
+const CACHE_VERSION = 'ngw-v1-shell-1.0.5';
+const REQUIRED_OFFLINE = [
+  "./",
+  "./index.html",
+  "./offline.html",
+  "./manifest.json",
+  "./css/style.css",
+  "./css/offline-fonts.css",
+  "./js/app.js",
+  "./config.js",
+  "./lang/config.js",
+  "./lang/eng.js",
+  "./lang/kr.js",
+  "./lang/mn.js",
+  "./lang/mn2.js",
+  "./icons/about-logo.png",
+  "./icons/app-icon-192.png",
+  "./icons/app-icon-512.png",
+  "./icons/app-icon-maskable-192.png",
+  "./icons/app-icon-maskable-512.png",
+  "./icons/splash-logo.png",
+  "./icons/svg/back-arrow.svg",
+  "./icons/svg/brand-music-note.svg",
+  "./icons/svg/copy.svg",
+  "./icons/svg/mail-contact.svg",
+  "./icons/svg/music.svg",
+  "./icons/svg/nav-settings-gear.svg",
+  "./icons/svg/nav-songs-bookmark.svg",
+  "./icons/svg/search.svg",
+  "./icons/svg/social-facebook.svg",
+  "./icons/svg/social-instagram.svg",
+  "./icons/svg/social-website.svg",
+  "./icons/svg/social-youtube.svg",
+  "./fonts/fraunces_latin-wght-normal.woff2",
+  "./fonts/ibm-plex-mono_latin-500-normal.woff2",
+  "./fonts/ibm-plex-mono_latin-600-normal.woff2",
+  "./fonts/inter_cyrillic-wght-normal.woff2",
+  "./fonts/inter_latin-ext-wght-normal.woff2",
+  "./fonts/inter_latin-wght-normal.woff2",
+  "./fonts/noto-sans_cyrillic-ext-wght-italic.woff2",
+  "./fonts/noto-sans_cyrillic-ext-wght-normal.woff2",
+  "./fonts/noto-sans_cyrillic-wght-italic.woff2",
+  "./fonts/noto-sans_cyrillic-wght-normal.woff2",
+  "./fonts/noto-sans_latin-ext-wght-italic.woff2",
+  "./fonts/noto-sans_latin-ext-wght-normal.woff2",
+  "./fonts/noto-sans_latin-wght-italic.woff2",
+  "./fonts/noto-sans_latin-wght-normal.woff2",
+  "./audio/001-esus-ta-mongold-aldarshaach.mp3",
+  "./data/songs/manifest.json",
+  "./data/songs/database.json"
 ];
+const SONG_UPDATES_CACHE = 'ngw-v1-song-updates';
+const fresh = path => new Request(new URL(path, self.location.href), { cache: 'reload' });
 
-// Icons and other assets: cached best-effort, one at a time. A single
-// missing or renamed file here (e.g. after swapping in a custom icon)
-// must NEVER be able to fail the whole install — that would leave every
-// visitor stuck on an old cached version indefinitely, with no way to
-// pick up a fix short of manually clearing site data.
-const BEST_EFFORT_ASSETS = [
-  './icons/app-icon-192.png',
-  './icons/app-icon-512.png',
-  './icons/app-icon-maskable-192.png',
-  './icons/app-icon-maskable-512.png',
-  './icons/splash-logo.png',
-  './icons/about-logo.png',
-
-  './icons/svg/brand-music-note.svg',
-  './icons/svg/search.svg',
-  './icons/svg/back-arrow.svg',
-  './icons/svg/mail-contact.svg',
-  './icons/svg/copy.svg',
-  './icons/svg/nav-songs-bookmark.svg',
-  './icons/svg/nav-settings-gear.svg',
-  './icons/svg/social-facebook.svg',
-  './icons/svg/social-youtube.svg',
-  './icons/svg/social-instagram.svg',
-  './icons/svg/social-website.svg',
-];
-
-function cacheBestEffort(cache, urls) {
-  return Promise.allSettled(
-    urls.map((url) =>
-      cache.add(url).catch((err) => {
-        console.warn('Songbook SW: could not precache', url, '—', err);
-      })
-    )
-  );
+async function precacheAll() {
+  const cache = await caches.open(CACHE_VERSION);
+  await cache.addAll(REQUIRED_OFFLINE.map(fresh));
 }
 
-self.addEventListener('install', (event) => {
-  // Deliberately minimal and fast: only the small core shell is required
-  // for the install to succeed. A slow or interrupted install is exactly
-  // the kind of thing aggressive mobile battery/task managers cut short —
-  // keeping this fast is what makes the install itself reliable.
-  event.waitUntil(
-    caches.open(CACHE_VERSION)
-      .then((cache) => cache.addAll(CORE_SHELL))
-      .then(() => self.skipWaiting())
-  );
+self.addEventListener('install', event => {
+  event.waitUntil((async () => {
+    await precacheAll();
+    await self.skipWaiting();
+  })());
 });
 
-self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_VERSION).map((k) => caches.delete(k)))
-    ).then(() => self.clients.claim())
-  );
-
-  // Bulk precaching of icons + all song files happens here, in the
-  // background, deliberately OUTSIDE of event.waitUntil — so activation
-  // itself completes fast and unconditionally, and this can never delay or
-  // break it. If it gets interrupted partway (tab closed, device sleeps),
-  // it simply doesn't finish this time; nothing is left broken, and songs
-  // still get cached individually as they're viewed via the fetch handler
-  // below, plus the IndexedDB backup in app.js covers the rest.
-  precacheEverythingElseInBackground();
+self.addEventListener('activate', event => {
+  event.waitUntil((async () => {
+    // Only clean caches belonging to THIS release family, not other apps.
+    for (const key of await caches.keys()) {
+      if ((key.startsWith('ngw-v1-shell-') && key !== CACHE_VERSION) || key.startsWith('songbook-v1.')) await caches.delete(key);
+    }
+    await self.clients.claim();
+  })());
 });
 
-function precacheEverythingElseInBackground() {
-  caches.open(CACHE_VERSION).then((cache) => {
-    cacheBestEffort(cache, BEST_EFFORT_ASSETS);
-    fetch('./data/songs/manifest.json')
-      .then((res) => res.json())
-      .then((songFiles) => {
-        const songUrls = songFiles.map((f) => `./data/songs/${f}`);
-        return cacheBestEffort(cache, ['./data/songs/manifest.json', ...songUrls]);
-      })
-      .catch((err) => {
-        console.warn('Songbook SW: background song precache skipped —', err);
-      });
-  });
+const NO_SHELL_HTML = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline</title>'
+  + '<main style="font:16px/1.5 system-ui;padding:2rem;max-width:35rem;margin:auto"><h2>Офлайн · Offline</h2>'
+  + '<p>Хадгалсан апп олдсонгүй. Интернэттэй үед дахин нээнэ үү.</p>'
+  + '<p>App files are unavailable. Reopen while connected to the internet.</p></main>';
+let repairing = null;
+function repairCache() {
+  if (!repairing) repairing = precacheAll().catch(() => {}).finally(() => { repairing = null; });
+  return repairing;
 }
 
-// Strategy: cache-first for everything, EXCEPT requests explicitly marked
-// as a manual refresh (X-Force-Refresh header) — those go network-first,
-// updating the cache on success, and fall back to whatever's already
-// cached if the network fails. This means a manual refresh attempted while
-// offline just silently keeps the existing offline copy instead of ever
-// deleting it — the cache is only ever replaced by data that's confirmed
-// to have loaded successfully, never cleared ahead of time "just in case".
-self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') return;
+async function navigationResponse(event) {
+  try {
+    const cache = await caches.open(CACHE_VERSION);
+    const app = await cache.match('./index.html') || await cache.match('./');
+    if (app) return app;
+    try {
+      const live = await fetch(fresh('./index.html'));
+      if (live.ok) { event.waitUntil(repairCache()); return live; }
+    } catch (_) {}
+    const offline = await cache.match('./offline.html');
+    if (offline) return offline;
+  } catch (_) {}
+  return new Response(NO_SHELL_HTML, {status:503, headers:{'Content-Type':'text/html; charset=utf-8'}});
+}
 
-  if (event.request.headers.get('X-Force-Refresh') === '1') {
-    event.respondWith(
-      fetch(event.request)
-        .then((response) => {
-          if (response && response.ok) {
-            const clone = response.clone();
-            caches.open(CACHE_VERSION).then((cache) => cache.put(event.request, clone));
-          }
-          return response;
-        })
-        .catch(() => caches.match(event.request))
-    );
-    return;
+async function readCached(request) {
+  try {
+    const updates = await caches.open(SONG_UPDATES_CACHE);
+    const url = new URL(request.url);
+    if (url.pathname.endsWith('/manifest.json')) {
+      const recent = await updates.match(request, {ignoreSearch:true});
+      if (recent) return recent;
+    }
+    const shell = await caches.open(CACHE_VERSION);
+    const hit = await shell.match(request, {ignoreSearch:true});
+    if (hit) return hit;
+    const recent = await updates.match(request, {ignoreSearch:true});
+    if (recent) return recent;
+    // Preserve song JSON downloaded by the previous v2/v3 service worker.
+    const legacy = await caches.open('songbook-data');
+    return await legacy.match(request, {ignoreSearch:true});
+  } catch (_) { return undefined; }
+}
+
+async function dataResponse(event) {
+  const request = event.request;
+  const url = new URL(request.url);
+  const isSnapshot = url.pathname.endsWith('/database.json');
+  const isManifest = url.pathname.endsWith('/manifest.json');
+  const force = request.headers.get('X-Force-Refresh') === '1';
+  // Immutable release snapshots are the reliable offline bootstrap.
+  if (isSnapshot) {
+    const cached = await readCached(request);
+    if (cached && !force) return cached;
   }
+  // Existing individual song caches should open instantly. Network
+  // validation continues under waitUntil so it can survive page closing.
+  if (!force && !isSnapshot) {
+    const cached = await readCached(request);
+    if (cached) {
+      event.waitUntil(fetch(request).then(async response => {
+        if (!response.ok) return;
+        try {
+          const updates = await caches.open(SONG_UPDATES_CACHE);
+          await updates.put(request, response.clone());
+        } catch (_) {}
+      }).catch(() => {}));
+      return cached;
+    }
+  }
+  // Individual song JSON files remain updatable online, and a failed
+  // refresh cannot discard any previously downloaded copy.
+  try {
+    const response = await fetch(request);
+    if (response.ok) {
+      try {
+        const cache = await caches.open(SONG_UPDATES_CACHE);
+        await cache.put(request, response.clone());
+      } catch (_) { /* Saving is optional; serving the response is not. */ }
+      return response;
+    }
+    const cached = await readCached(request);
+    return cached || response;
+  } catch (_) {
+    const cached = await readCached(request);
+    if (cached) return cached;
+    return Response.error();
+  }
+}
 
-  event.respondWith(
-    caches.match(event.request).then((cached) => {
-      const networkFetch = fetch(event.request)
-        .then((response) => {
-          if (response && response.ok) {
-            const clone = response.clone();
-            caches.open(CACHE_VERSION).then((cache) => cache.put(event.request, clone));
-          }
-          return response;
-        })
-        .catch(() => {
-          if (cached) return cached;
-          // Nothing cached AND the network failed. For a page navigation,
-          // this is the case that used to fall through to the browser's
-          // own generic "no internet" page — jarring in an installed app.
-          // Show our own offline screen instead (also core-shell cached,
-          // so it's always available). Any other kind of request (a
-          // script, an image, song data) just fails as before; the app's
-          // own code already handles those (e.g. loadSongData()'s
-          // IndexedDB fallback).
-          const isNavigation = event.request.mode === 'navigate'
-            || event.request.destination === 'document';
-          return isNavigation ? caches.match('./offline.html') : undefined;
-        });
+async function cachedResponse(request, cached) {
+  const range = request.headers.get('Range');
+  if (!range) return cached;
+  const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+  if (!match || (!match[1] && !match[2])) return cached;
+  const bytes = await cached.arrayBuffer(), size = bytes.byteLength;
+  const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+  const end = match[1] ? (match[2] ? Math.min(size - 1, Number(match[2])) : size - 1) : size - 1;
+  if (start >= size || end < start || !size) {
+    return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
+  }
+  const headers = new Headers(cached.headers);
+  headers.set('Accept-Ranges', 'bytes');
+  headers.set('Content-Range', `bytes ${start}-${end}/${size}`);
+  headers.set('Content-Length', String(end - start + 1));
+  return new Response(bytes.slice(start, end + 1), { status: 206, headers });
+}
 
-      return cached || networkFetch;
-    })
-  );
+async function assetResponse(request) {
+  const cached = await readCached(request);
+  if (cached) return cachedResponse(request, cached);
+  try {
+    const live = await fetch(request);
+    if (live.ok) {
+      try { const cache = await caches.open(CACHE_VERSION); await cache.put(request, live.clone()); } catch (_) {}
+    }
+    return live;
+  } catch (_) { return Response.error(); }
+}
+
+self.addEventListener('fetch', event => {
+  if (event.request.method !== 'GET') return;
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
+  if (event.request.mode === 'navigate' || event.request.destination === 'document') {
+    event.respondWith(navigationResponse(event));
+  } else if (url.pathname.includes('/data/')) {
+    event.respondWith(dataResponse(event));
+  } else {
+    event.respondWith(assetResponse(event.request));
+  }
 });

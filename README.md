@@ -1,3 +1,5 @@
+> **Offline reliability maintenance build v1.0.3:** Complete offline song snapshots, locally hosted fonts, atomic service-worker updates, and non-destructive reloads. See `OFFLINE_RELIABILITY.md` for release checks.
+
 # Next Gen Worship — Worship Song App (v1.0.0 — first official release)
 
 An offline-first worship songbook PWA. Static HTML/CSS/JS, no build step, no

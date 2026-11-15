@@ -6,41 +6,19 @@
 // manifest — nothing here needs to change.
 // =========================================================
 
-const APP_VERSION = 'v1.0.1';
+const APP_VERSION = 'v1.0.5';
 
-// --- Hard update backstop -------------------------------------------------
-// Everything above (scrollRestoration, controllerchange auto-reload,
-// updateViaCache) fixes the *normal* service-worker update path. This is a
-// second, independent line of defense that doesn't rely on any of that
-// machinery noticing anything: it runs the instant this script itself
-// executes, compares APP_VERSION against what's remembered from last time,
-// and if they don't match, wipes every service worker + cache directly and
-// forces one reload. So even if a device somehow never sees a normal SW
-// update (host-level caching quirks, timing races, whatever), the first
-// time it happens to load a genuinely fresh copy of this file, it will
-// self-heal rather than staying stuck on stale code indefinitely.
-(function hardUpdateBackstop() {
+// Non-destructive version backstop. Cache deletion can strand an installed
+// PWA offline, so never unregister the worker or wipe site caches on updates.
+(function versionUpdateBackstop() {
   try {
     const key = 'ngw_seen_version';
     const seen = localStorage.getItem(key);
-    if (seen && seen !== APP_VERSION) {
-      localStorage.setItem(key, APP_VERSION);
-      const wipe = [];
-      if ('serviceWorker' in navigator) {
-        wipe.push(navigator.serviceWorker.getRegistrations().then(regs => Promise.all(regs.map(r => r.unregister()))));
-      }
-      if ('caches' in window) {
-        wipe.push(caches.keys().then(keys => Promise.all(keys.map(k => caches.delete(k)))));
-      }
-      Promise.all(wipe).catch(() => {}).finally(() => window.location.reload());
-      return;
-    }
     localStorage.setItem(key, APP_VERSION);
-  } catch (e) {
-    // localStorage unavailable (e.g. private browsing edge cases) — the
-    // normal service-worker update path above still applies, just skip
-    // this extra backstop rather than letting it break anything.
-  }
+    if (seen && seen !== APP_VERSION && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistration().then(reg => reg && reg.update()).catch(() => {});
+    }
+  } catch (_) { /* Browser storage unavailable; normal SW registration still works. */ }
 })();
 
 // Song sources: each is an independent collection of songs — its own list,
@@ -255,7 +233,30 @@ async function requestPersistentStorage() {
 // Adding a song = add its JSON file + one line in the manifest; nothing
 // else in the app needs to change.
 // ---------------------------------------------------------
+async function offlineSongSnapshot() {
+  // The IndexedDB backup may contain newer song corrections than the
+  // packaged snapshot. Prefer the fuller local copy when it exists.
+  let backup = null;
+  try { backup = await loadSongsFromIndexedDb('official'); } catch (_) {}
+  try {
+    const res = await fetch('data/songs/database.json');
+    if (!res.ok) throw new Error(`offline song snapshot responded ${res.status}`);
+    const payload = await res.json();
+    const songs = payload && payload.songs;
+    if (!Array.isArray(songs) || songs.length !== payload.count) throw new Error('incomplete offline song snapshot');
+    return Array.isArray(backup) && backup.length >= songs.length ? backup : songs;
+  } catch (err) {
+    if (Array.isArray(backup) && backup.length) return backup;
+    throw err;
+  }
+}
+
 async function fetchSongData({ forceRefresh = false } = {}) {
+  // A complete song snapshot is guaranteed by the worker's atomic install.
+  if (!forceRefresh && !navigator.onLine) {
+    try { return await offlineSongSnapshot(); } catch (_) { /* Try individual songs / backup. */ }
+  }
+  try {
   const headers = forceRefresh ? { 'X-Force-Refresh': '1' } : {};
   const manifestRes = await fetch('data/songs/manifest.json', { headers });
   if (!manifestRes.ok) throw new Error(`manifest.json responded ${manifestRes.status}`);
@@ -266,6 +267,12 @@ async function fetchSongData({ forceRefresh = false } = {}) {
     if (!res.ok) throw new Error(`${file} responded ${res.status}`);
     return res.json();
   }));
+  } catch (err) {
+    if (!forceRefresh) {
+      try { return await offlineSongSnapshot(); } catch (_) { /* Preserve IndexedDB fallback. */ }
+    }
+    throw err;
+  }
 }
 
 // ---------------------------------------------------------
@@ -396,48 +403,26 @@ async function reloadSongLibrary() {
   }
 }
 
-// Manual "Reload app" button: a different, heavier reload than the song
-// database refresh above — this clears the offline app-shell cache and the
-// service worker entirely, then reloads the page, so it picks up a fresh
-// copy of everything (HTML/CSS/JS included), not just the song data. This
-// exists as an explicit, deliberate action the person has to tap, since the
-// browser's native swipe-down-to-reload gesture is disabled in this app
-// (accidental pull-to-refresh mid-scroll was closing songs/losing state).
+// Manual Reload App checks for a newer worker and reloads the installed
+// app safely. Never clear offline caches as part of an ordinary reload.
 async function reloadApp() {
   const btn = document.getElementById('reload-app-btn');
-  btn.disabled = true;
-  btn.textContent = t('reloadAppBtnBusy');
-
-  // Offline: unregistering the service worker and clearing every cache
-  // leaves nothing behind to serve the reload with — nothing can be
-  // re-downloaded without a connection. That combination used to be
-  // exactly what stranded people on a broken/blank reload while offline.
-  // Skip the destructive cleanup entirely here and just reload normally —
-  // the still-intact service worker and cache keep serving the app as-is,
-  // and the offline fallback page (see service-worker.js) covers it even
-  // if something's still missing.
-  if (!navigator.onLine) {
-    showToast(t('toastReloadAppOffline'));
-    btn.disabled = false;
-    btn.textContent = t('reloadAppBtn');
-    window.location.reload();
-    return;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = t('reloadAppBtnBusy');
   }
-
-  try {
-    if ('serviceWorker' in navigator) {
-      const regs = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(regs.map((r) => r.unregister()));
+  // Request a worker update when possible; never delete working offline data.
+  // The worker installs new files before replacing the current version.
+  if ('serviceWorker' in navigator && navigator.onLine) {
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg) await reg.update();
+    } catch (err) {
+      console.warn('Songbook: optional update check failed —', err);
     }
-    if (window.caches) {
-      const keys = await caches.keys();
-      await Promise.all(keys.map((k) => caches.delete(k)));
-    }
-  } catch (err) {
-    console.error('Songbook: app reload cleanup failed —', err);
-  } finally {
-    window.location.reload();
   }
+  if (typeof markVersionSeen === 'function') markVersionSeen();
+  window.location.reload();
 }
 
 // ---------------------------------------------------------
@@ -1343,11 +1328,12 @@ function registerServiceWorker() {
   // over. So instead of relying on the person to notice something's stale
   // and refresh, reload automatically — exactly once — the moment control
   // actually changes hands.
+  const hadController = !!navigator.serviceWorker.controller;
   let reloadedForUpdate = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (reloadedForUpdate) return;
     reloadedForUpdate = true;
-    window.location.reload();
+    if (hadController) window.location.reload();
   });
 
   window.addEventListener('load', () => {
