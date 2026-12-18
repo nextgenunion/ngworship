@@ -43,6 +43,8 @@ window.SONGBOOK_LANG.kr = {
   donateCopyFailed: "자동 복사에 실패했습니다. IBAN을 직접 복사해 주세요.",
   donateUnavailable: "후원 정보는 곧 제공될 예정입니다.",
   sectionApp: "앱",
+  usageTitle: "이용 통계 공유",
+  usageSub: "선택 사항입니다. 매달 바뀌는 무작위 ID로 온라인/오프라인 이용 날짜, 앱 버전 및 사용 모드를 공유합니다. 곡이나 개인 정보는 기록하지 않으며 90일간 보관합니다.",
   sectionAbout: "정보",
   installTitle: "Next Gen Worship 설치",
   installSub: "Next Gen Worship을 홈 화면에 추가하여 오프라인에서 앱처럼 사용하세요",
