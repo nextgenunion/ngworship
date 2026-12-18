@@ -853,3 +853,17 @@ html[data-theme="dark"] .toast {
 @media (min-width: 560px) {
   .page-header h1 { font-size: 1.9rem; }
 }
+
+/* Donation settings entry and bank transfer page */
+.donate-entry { width: 100%; border: 0; background: transparent; text-align: start; color: var(--ink); font: inherit; cursor: pointer; min-height: 50px; flex-wrap: nowrap; }
+.donate-entry svg { width: 20px; height: 20px; flex: 0 0 20px; color: var(--ink-soft); }
+#page-donate h1 { margin: 0; font-size: 1.3rem; }
+.donate-content { padding: 18px 16px; }
+.donate-content > p { margin: 0 0 12px; color: var(--ink-soft); }
+#donate-bank h2 { font-size: 1rem; margin: 20px 0 10px; }
+.donate-copy { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 9px; width: 100%; padding: 14px 10px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--paper); color: var(--ink); font: inherit; cursor: pointer; }
+.donate-iban { font: 0.95rem var(--font-mono, monospace); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.donate-iban strong { font-weight: 700; }
+.donate-copy svg { width: 16px; height: 16px; fill: currentColor; }
+#t-donateCopy { font-size: .85rem; color: var(--accent-strong); font-weight: 600; }
+.donate-entry:focus-visible, .donate-copy:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: -3px; }

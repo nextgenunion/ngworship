@@ -6,7 +6,7 @@
 // manifest — nothing here needs to change.
 // =========================================================
 
-const APP_VERSION = 'v1.0.5';
+const APP_VERSION = 'v1.0.6';
 
 // Non-destructive version backstop. Cache deletion can strand an installed
 // PWA offline, so never unregister the worker or wipe site caches on updates.
@@ -65,6 +65,7 @@ const PAGES = {
   'songs':     { elId: 'page-songs',     navKey: 'songs',    rememberScroll: true },
   'song-view': { elId: 'page-song-view', navKey: 'songs',    rememberScroll: false, hideNav: true },
   'settings':  { elId: 'page-settings',  navKey: 'settings', rememberScroll: true, onEnter: () => resetContactUI() },
+  'donate':    { elId: 'page-donate', navKey: 'settings', rememberScroll: false, hideNav: true },
 };
 
 // Remembers each rememberScroll page's scroll position (each .page
@@ -577,6 +578,12 @@ function applyLanguage() {
     't-reloadTitle': 'reloadTitle',
     't-reloadSub': 'reloadSub',
     't-sectionAbout': 'sectionAbout',
+    't-donateTitle': 'donateTitle',
+    't-donatePageTitle': 'donateTitle',
+    't-donateDescription': 'donateDescription',
+    't-donateBank': 'donateBank',
+    't-donateCopy': 'donateCopy',
+    't-donateUnavailable': 'donateUnavailable',
     't-versionTitle': 'versionTitle',
   };
   Object.entries(map).forEach(([id, key]) => {
@@ -611,6 +618,7 @@ function applyLanguage() {
     document.getElementById('about-contact-email').textContent = appConfig.contactEmail;
   }
   resetContactUI();
+  renderDonation();
 
   const reloadBtn = document.getElementById('reload-songs-btn');
   if (!reloadBtn.disabled) reloadBtn.textContent = t('reloadBtn');
@@ -1133,7 +1141,44 @@ function resetContactUI() {
   contactFallback.hidden = true;
 }
 
+function donationIban() {
+  const value = (window.SONGBOOK_APP_CONFIG || {}).donationIban || '';
+  return String(value).replace(/\s/g, '').toUpperCase();
+}
+
+function renderDonation() {
+  const iban = donationIban();
+  document.getElementById('donate-back').setAttribute('aria-label', t('navSettings'));
+  document.getElementById('donate-bank').hidden = !iban;
+  document.getElementById('t-donateUnavailable').hidden = !!iban;
+  document.getElementById('donate-iban-prefix').textContent = iban.slice(0, -10);
+  document.getElementById('donate-iban-account').textContent = iban.slice(-10);
+}
+
+async function copyDonationIban() {
+  const iban = donationIban();
+  if (!iban) return;
+  try {
+    await navigator.clipboard.writeText(iban);
+    showToast(t('donateCopied'));
+  } catch (_) {
+    // The account remains selectable for browsers without clipboard permission.
+    const range = document.createRange();
+    range.selectNodeContents(document.querySelector('.donate-iban'));
+    const selection = window.getSelection();
+    if (selection) {
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+    showToast(t('donateCopyFailed'));
+  }
+}
+
 function bindSettings() {
+  document.getElementById('donate-open').addEventListener('click', () => showPage('donate', { pushHistory: true }));
+  document.getElementById('donate-back').addEventListener('click', () => history.back());
+  document.getElementById('donate-copy').addEventListener('click', copyDonationIban);
+
   document.getElementById('reload-songs-btn').addEventListener('click', reloadSongLibrary);
   document.getElementById('reload-app-btn').addEventListener('click', reloadApp);
 

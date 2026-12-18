@@ -187,6 +187,13 @@
     </div>
   </section>
 
+  <section class="settings-section">
+    <button class="settings-row donate-entry" id="donate-open" type="button">
+      <span class="settings-row-title" id="t-donateTitle">Donate</span>
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+    </button>
+  </section>
+
   <section class="settings-section about-section">
     <h3 class="settings-heading" id="t-sectionAbout">About</h3>
     <div class="about-block">
@@ -216,6 +223,32 @@
  </div>
 </main>
 
+
+<!-- ===== DONATION PAGE ===== -->
+<main id="page-donate" class="page" data-page="donate" hidden>
+ <div class="page-inner">
+  <header class="song-view-header">
+    <button id="donate-back" class="icon-btn" type="button" aria-label="Settings">
+      <svg data-icon="back-arrow" viewBox="0 0 24 24" aria-hidden="true"></svg>
+    </button>
+    <h1 id="t-donatePageTitle">Donate</h1>
+  </header>
+  <section class="settings-section">
+    <div class="donate-content">
+      <p id="t-donateDescription">Help support the ongoing development of Next Gen Worship.</p>
+      <p id="t-donateUnavailable" hidden>Donation details will be available soon.</p>
+      <div id="donate-bank" hidden>
+        <h2 id="t-donateBank">Bank transfer</h2>
+        <button id="donate-copy" type="button" class="donate-copy">
+          <span class="donate-iban" dir="ltr"><span id="donate-iban-prefix"></span><strong id="donate-iban-account"></strong></span>
+          <svg data-icon="copy" viewBox="0 0 24 24" aria-hidden="true"></svg>
+          <span id="t-donateCopy">Copy IBAN</span>
+        </button>
+      </div>
+    </div>
+  </section>
+ </div>
+</main>
 
 <!-- ===== BOTTOM NAVIGATION ===== -->
 <nav id="bottom-nav" class="bottom-nav" aria-label="Main navigation">
