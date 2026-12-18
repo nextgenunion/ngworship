@@ -45,7 +45,7 @@ window.SONGBOOK_LANG.mn = {
   sectionApp: "Апп",
   sectionAbout: "Тухай",
   installTitle: "Next Gen Worship суулгах",
-  installSub: "Next Gen Worship-г нүүр дэлгэц рүү нэмж, офлайн ашиглана уу",
+  installSub: "Next Gen Worship-г нүүр дэлгэц рүү нэмэх",
   installSubInstalled: "Next Gen Worship энэ төхөөрөмжид суулгагдсан байна",
   installSubIOS: 'iOS дээр: Safari-д Хуваалцах товч дээр дараад "Нүүр дэлгэцэнд нэмэх"-ийг сонгоно уу',
   installSubInsecure: "Апп суулгахын тулд вебсайт HTTPS (эсвэл localhost) дээр ажиллах шаардлагатай. GitHub Pages дээр байрлуулах, эсвэл локал сервертэй ажиллуулснаар идэвхжинэ.",
