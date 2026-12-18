@@ -1,9 +1,8 @@
 // NGWorship v1: complete offline release cache.
 // The previous worker remains in control if any required asset fails to cache.
-const CACHE_VERSION = 'ngw-v1-shell-1.0.6';
+const CACHE_VERSION = 'ngw-v1-shell-1.0.7';
 const REQUIRED_OFFLINE = [
   "./",
-  "./index.html",
   "./offline.html",
   "./manifest.json",
   "./css/style.css",
@@ -86,16 +85,42 @@ function repairCache() {
   return repairing;
 }
 
+// Cloudflare Pages redirects index.html to the canonical directory URL.
+// Chrome rejects a redirected Fetch Response for a navigation (redirect: manual).
+// Keep the canonical shell cached and normalize same-origin redirected HTML
+// (including the offline fallback) rather than returning a raw redirect response.
+function safeNavigationHtml(response) {
+  if (!response || !response.ok) return null;
+  if (!response.redirected) return response;
+  if (!response.url || new URL(response.url).origin !== self.location.origin) return null;
+  const headers = new Headers(response.headers);
+  // Fetch exposes the decoded body; do not carry over stale wire metadata.
+  headers.delete('Content-Encoding');
+  headers.delete('Content-Length');
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers
+  });
+}
+
 async function navigationResponse(event) {
+  let cache;
   try {
-    const cache = await caches.open(CACHE_VERSION);
-    const app = await cache.match('./index.html') || await cache.match('./');
+    cache = await caches.open(CACHE_VERSION);
+    const app = safeNavigationHtml(await cache.match('./'));
     if (app) return app;
-    try {
-      const live = await fetch(fresh('./index.html'));
-      if (live.ok) { event.waitUntil(repairCache()); return live; }
-    } catch (_) {}
-    const offline = await cache.match('./offline.html');
+  } catch (_) {}
+  // A damaged or unavailable Cache Storage must never block an online visit.
+  try {
+    const live = safeNavigationHtml(await fetch(fresh('./')));
+    if (live) {
+      event.waitUntil(repairCache());
+      return live;
+    }
+  } catch (_) {}
+  try {
+    const offline = cache && safeNavigationHtml(await cache.match('./offline.html'));
     if (offline) return offline;
   } catch (_) {}
   return new Response(NO_SHELL_HTML, {status:503, headers:{'Content-Type':'text/html; charset=utf-8'}});
