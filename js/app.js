@@ -6,7 +6,7 @@
 // manifest — nothing here needs to change.
 // =========================================================
 
-const APP_VERSION = 'v1.0.8';
+const APP_VERSION = 'v1.0.9';
 
 // Non-destructive version backstop. Cache deletion can strand an installed
 // PWA offline, so never unregister the worker or wipe site caches on updates.
