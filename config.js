@@ -6,7 +6,7 @@
 window.SONGBOOK_APP_CONFIG = {
   orgName: "Next Gen Union",
   contactEmail: "nextgenunionmn@gmail.com",
-  donationIban: "MN530004004003161457",
+  donationIban: "",
 
   social: {
     facebook: "",
