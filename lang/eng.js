@@ -47,6 +47,8 @@ window.SONGBOOK_LANG.en = {
   donateCopyFailed: "Couldn't copy automatically — select the IBAN to copy it manually.",
   donateUnavailable: "Donation details will be available soon.",
   sectionApp: "App",
+  usageTitle: "Share usage statistics",
+  usageSub: "Optional. Shares daily online/offline activity, app version and display mode using a random monthly ID. No song or personal details. Stored for 90 days.",
   sectionAbout: "About",
   installTitle: "Install Next Gen Worship",
   installSub: "Add Next Gen Worship to your home screen for offline, app-like access",
