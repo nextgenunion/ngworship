@@ -6,7 +6,7 @@
 // manifest — nothing here needs to change.
 // =========================================================
 
-const APP_VERSION = 'v1.0.9';
+const APP_VERSION = 'v1.0.10';
 
 // Non-destructive version backstop. Cache deletion can strand an installed
 // PWA offline, so never unregister the worker or wipe site caches on updates.
@@ -610,7 +610,7 @@ function applyLanguage() {
   const appConfig = window.SONGBOOK_APP_CONFIG || {};
   const orgName = appConfig.orgName || '';
   document.getElementById('about-copyright').textContent =
-    `© ${new Date().getFullYear()} ${orgName}. All rights reserved.`;
+    `© ${new Date().getFullYear()} ${orgName}`;
 
   document.getElementById('t-contactBtn').textContent = t('contactBtn');
   document.getElementById('about-contact-copy').setAttribute('aria-label', t('copyEmailAria'));
