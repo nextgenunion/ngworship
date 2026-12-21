@@ -6,7 +6,8 @@
 // manifest — nothing here needs to change.
 // =========================================================
 
-const APP_VERSION = 'v1.0.11';
+const APP_VERSION = 'v1.0.12';
+let pendingUpdateReload = false;
 
 // Non-destructive version backstop. Cache deletion can strand an installed
 // PWA offline, so never unregister the worker or wipe site caches on updates.
@@ -723,6 +724,10 @@ function showPage(name, opts = {}) {
   } else if (replaceHistory) {
     history.replaceState({ page: name }, '', location.href);
   }
+  if (pendingUpdateReload && name !== 'song-view') {
+    pendingUpdateReload = false;
+    setTimeout(() => window.location.reload(), 0);
+  }
 }
 
 // ---------------------------------------------------------
@@ -980,6 +985,7 @@ function openSong(song, opts = {}) {
   showPage('song-view', { resetScroll: true });
   if (pushHistory) {
     history.pushState({ page: 'song-view', songId: song.id, sourceKey }, '', location.href);
+    if (sourceKey === 'official') usageMetrics.event('song', song.id);
   }
 }
 
@@ -1177,9 +1183,9 @@ async function copyDonationIban() {
 }
 
 function bindSettings() {
-  document.getElementById('donate-open').addEventListener('click', () => showPage('donate', { pushHistory: true }));
+  document.getElementById('donate-open').addEventListener('click', () => { showPage('donate', { pushHistory: true }); usageMetrics.event('donation', 'open'); });
   document.getElementById('donate-back').addEventListener('click', () => history.back());
-  document.getElementById('donate-copy').addEventListener('click', copyDonationIban);
+  document.getElementById('donate-copy').addEventListener('click', () => { usageMetrics.event('donation', 'copy'); void copyDonationIban(); });
 
   document.getElementById('reload-songs-btn').addEventListener('click', reloadSongLibrary);
   document.getElementById('reload-app-btn').addEventListener('click', reloadApp);
@@ -1380,9 +1386,22 @@ function registerServiceWorker() {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (reloadedForUpdate) return;
     reloadedForUpdate = true;
-    if (hadController) window.location.reload();
+    if (hadController) {
+      if (state.currentPage === 'song-view') pendingUpdateReload = true;
+      else window.location.reload();
+    }
   });
 
+  let lastUpdateCheck = 0, checking = false;
+  async function checkUpdate() {
+    if (checking || navigator.onLine === false || Date.now() - lastUpdateCheck < 60000) return;
+    checking = true; lastUpdateCheck = Date.now();
+    try { const reg = await navigator.serviceWorker.getRegistration(); if (reg) await reg.update(); }
+    catch (_) {} finally { checking = false; }
+  }
+  window.addEventListener('online', checkUpdate);
+  window.addEventListener('pageshow', checkUpdate);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') void checkUpdate(); });
   window.addEventListener('load', () => {
     // updateViaCache: 'none' makes the browser always fetch this script
     // (and anything it imports) fresh over the network when checking for
@@ -1396,120 +1415,206 @@ function registerServiceWorker() {
 }
 
 
-// Optional, first-party usage measurement. This IIFE never participates in
-// song loading, navigation or service-worker install/activation.
-(() => {
+// First-party usage statistics. No song/donation details are attached to installation IDs.
+// Keep this isolated from song loading and offline shell installation.
+const usageMetrics = (() => {
   'use strict';
-  const KEY = 'ngw_optional_usage_v1';
-  const ENDPOINT = 'https://ngworship-usage.endhunter87.workers.dev/collect';
-  const HOUR = 3600000, DAY = 24 * HOUR;
-  let timer = null, inFlight = null;
-  const byId = id => document.getElementById(id);
-  const official = location.origin === 'https://worship.nextgenunion.uk';
-  if (!official) return; // never collect on GitHub Pages, preview or localhost
-  function read() {
-    try {
-      const s = JSON.parse(localStorage.getItem(KEY) || 'null');
-      return s && s.enabled === true && s.months && s.days && typeof s.days === 'object' ? s : null;
-    } catch (_) { return null; }
-  }
-  function save(s) {
-    try { localStorage.setItem(KEY, JSON.stringify(s)); return true; }
-    catch (_) { return false; }
-  }
-  function clear() { try { localStorage.removeItem(KEY); } catch (_) {} }
-  function updateSwitch() {
-    const b = byId('usage-toggle');
-    if (b) b.setAttribute('aria-checked', String(!!read()));
-  }
-  function newId() {
-    if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-    const b = crypto.getRandomValues(new Uint8Array(16));
-    b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
-    const h = Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');
+  const KEY='ngw_usage_v2', LEGACY='ngw_optional_usage_v1', AGG='ngw_aggregate_v1';
+  const BASE='https://ngworship-usage.endhunter87.workers.dev';
+  const DAY=86400000, MAX_WAIT=900000;
+  const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const VERSION=/^v\d{1,3}\.\d{1,3}\.\d{1,4}$/;
+  const ACCENTS=['periwinkle','sage','lavender','aqua','cinnamon'];
+  const OFFICIAL=location.origin==='https://worship.nextgenunion.uk';
+  let timer=null, inFlight=null, aggTimer=null, aggFlight=null;
+  const dayNow=()=>new Date().toISOString().slice(0,10);
+  const cutoff=()=>new Date(Date.now()-60*DAY).toISOString().slice(0,10);
+  const store=(key,val)=>{try{localStorage.setItem(key,JSON.stringify(val));return true;}catch{return false;}};
+  const get=key=>{try{return JSON.parse(localStorage.getItem(key)||'null');}catch{return null;}};
+  const remove=key=>{try{localStorage.removeItem(key);}catch{}};
+  function newId(){
+    if(typeof crypto.randomUUID==='function')return crypto.randomUUID();
+    const b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;
+    const h=Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');
     return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20);
   }
-  function record() {
-    try {
-      if (document.visibilityState !== 'visible') return;
-      const s = read(); if (!s) return;
-      const day = new Date().toISOString().slice(0,10), month = day.slice(0,7);
-      const cutoff = new Date(Date.now()-60*DAY).toISOString().slice(0,10);
-      for (const d of Object.keys(s.days)) if (d < cutoff || d > day) delete s.days[d];
-      for (const m of Object.keys(s.months)) if (m < cutoff.slice(0,7) || m > month) delete s.months[m];
-      if (!s.months[month]) s.months[month] = newId();
-      const pwa = Boolean(navigator.standalone || window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: fullscreen)').matches);
-      const old = s.days[day];
-      const next = {day,id:s.months[month],online:navigator.onLine===false?0:1,offline:navigator.onLine===false?1:0,browser:pwa?0:1,pwa:pwa?1:0,version:APP_VERSION};
-      if (old && old.id === next.id) {
-        for (const k of ['online','offline','browser','pwa']) next[k] = Math.max(old[k]||0,next[k]);
-      }
-      const dirty = !old || old.dirty || Object.keys(next).some(k=>next[k]!==old[k]);
-      // No repeated storage writes for a settled, unchanged day.
-      if (!old || Object.keys(next).some(k=>next[k]!==old[k]) || dirty!==old.dirty) {
-        s.days[day] = {...next,dirty};
-        save(s);
-      }
-      schedule();
-    } catch (_) { /* Analytics must never interrupt the application. */ }
+  const empty=()=>({enabled:true,months:{},days:{},nextTry:0,limit:32});
+  function read(create=false){
+    if(!OFFICIAL)return null;
+    let s=get(KEY);
+    if(s?.enabled===false)return null;
+    if(s?.enabled===true && s.months && typeof s.days==='object' && s.days)return s;
+    if(!create)return null;
+    const old=get(LEGACY);
+    // Preserve existing enabled installations and their pending observations.
+    // The old version erased the key on opt-out; absence cannot distinguish prior choices.
+    s=old?.enabled===true&&old.months&&old.days?{...old,limit:32}:empty();
+    return store(KEY,s)?s:null;
   }
-  function schedule() {
-    if (timer!==null || inFlight || navigator.onLine===false || document.visibilityState!=='visible') return;
-    const s=read();if(!s || !Object.values(s.days).some(r=>r && r.dirty))return;
-    // A single short, non-blocking batch, at most hourly except retry.
-    const delay=Math.max(5000, (Number(s.nextTry)||0)-Date.now());
-    if(delay>HOUR) return;
+  const validDay=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&!Number.isNaN(Date.parse(d+'T00:00:00Z'))&&new Date(d+'T00:00:00Z').toISOString().slice(0,10)===d&&d>=cutoff()&&d<=dayNow();
+  const validRow=r=>r&&validDay(r.day)&&UUID.test(r.id)&&VERSION.test(r.version)&&[r.online,r.offline,r.browser,r.pwa].every(x=>x===0||x===1)&&(r.online||r.offline)&&(r.browser||r.pwa);
+  const payload=r=>({day:r.day,id:r.id,online:r.online,offline:r.offline,browser:r.browser,pwa:r.pwa,version:r.version});
+  const same=(a,b)=>a&&Object.keys(b).every(k=>a[k]===b[k]);
+  function clean(s){
+    for(const [d,r] of Object.entries(s.days))if(!validRow(r)||d!==r.day||s.months[d.slice(0,7)]!==r.id)delete s.days[d];
+    for(const m of Object.keys(s.months))if(m<cutoff().slice(0,7)||m>dayNow().slice(0,7)||!UUID.test(s.months[m]))delete s.months[m];
+    if(!Number.isFinite(s.nextTry)||s.nextTry>Date.now()+MAX_WAIT)s.nextTry=0;
+    if(!Number.isInteger(s.limit)||s.limit<1||s.limit>32)s.limit=32;
+    return s;
+  }
+  function record(){
+    try{
+      if(document.visibilityState!=='visible')return;
+      const s=read(true);if(!s)return;
+      clean(s);
+      const day=dayNow(),month=day.slice(0,7);
+      if(!s.months[month])s.months[month]=newId();
+      const pwa=Boolean(navigator.standalone||window.matchMedia('(display-mode: standalone)').matches||window.matchMedia('(display-mode: fullscreen)').matches);
+      const old=s.days[day];
+      const next={day,id:s.months[month],online:navigator.onLine===false?0:1,offline:navigator.onLine===false?1:0,browser:pwa?0:1,pwa:pwa?1:0,version:APP_VERSION};
+      if(old&&old.id===next.id)for(const k of ['online','offline','browser','pwa'])next[k]=Math.max(old[k]||0,next[k]);
+      s.days[day]={...next,dirty:!old||old.dirty||!same(old,next)};
+      if(store(KEY,s)){schedule();sampleAppearance();}
+    }catch{}
+  }
+  function schedule(){
+    if(timer!==null||inFlight||navigator.onLine===false||document.visibilityState!=='visible')return;
+    const s=read();if(!s||!Object.values(s.days).some(r=>r?.dirty))return;
+    const delay=Math.max(0,Math.min(MAX_WAIT,(Number(s.nextTry)||0)-Date.now()));
     timer=setTimeout(()=>{timer=null;void flush();},delay);
   }
-  async function flush() {
-    if (inFlight || navigator.onLine===false || document.visibilityState!=='visible') return;
-    const s=read();if(!s || (Number(s.nextTry)||0)>Date.now())return;
-    const rows=Object.values(s.days).filter(r=>r && r.dirty).sort((a,b)=>a.day.localeCompare(b.day)).slice(0,32).map(({day,id,online,offline,browser,pwa,version})=>({day,id,online,offline,browser,pwa,version}));
-    if (!rows.length) return;
-    // Persist backoff before sending; a reload or tab close cannot generate a burst.
-    s.nextTry=Date.now()+15*60000;
-    if(!save(s))return;
+  function backoff(res,s){
+    if(res?.status===429){
+      const value=Number(res.headers.get('Retry-After'));
+      return Date.now()+Math.min(MAX_WAIT,Math.max(30000,Number.isFinite(value)&&value>0?value*1000:MAX_WAIT));
+    }
+    return Date.now()+Math.min(MAX_WAIT,30000*2**Math.min(5,(s.failures||0))+Math.floor(Math.random()*2000));
+  }
+  async function post(path,body,controller){
+    return fetch(BASE+path,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(body),credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',keepalive:true,signal:controller.signal});
+  }
+  async function flush(allowHidden=false){
+    if(inFlight||navigator.onLine===false||(!allowHidden&&document.visibilityState!=='visible'))return;
+    const s=read();if(!s)return;clean(s);
+    if(s.nextTry>Date.now())return;
+    const rows=Object.values(s.days).filter(r=>r?.dirty).sort((a,b)=>a.day.localeCompare(b.day)).slice(0,s.limit).map(payload);
+    if(!rows.length){store(KEY,s);return;}
+    s.nextTry=Date.now()+15000;if(!store(KEY,s))return;
     const controller=new AbortController();inFlight=controller;
     const timeout=setTimeout(()=>controller.abort(),8000);
-    try {
-      const res=await fetch(ENDPOINT,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(rows),credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal:controller.signal});
-      if(res.status!==204) return;
-      const latest=read();if(!latest)return;
-      for(const r of rows) {
-        const local=latest.days[r.day];
-        if(local && Object.keys(r).every(k=>r[k]===local[k])) local.dirty=false;
-      }
-      latest.nextTry=Date.now()+HOUR;
-      save(latest);
-    } catch (_) { /* Retain the batch for the next online visit. */ }
-    finally {clearTimeout(timeout);if(inFlight===controller)inFlight=null;schedule();}
+    try{
+      const res=await post('/collect',rows,controller);const latest=read();if(!latest)return;
+      if(res.status===204){
+        for(const r of rows)if(same(latest.days[r.day],r))latest.days[r.day].dirty=false;
+        latest.nextTry=0;latest.failures=0;latest.limit=32;
+      }else if(res.status===400){
+        // Narrow a rejected batch until a single bad row is isolated. Never drop other observations.
+        if(rows.length>1)latest.limit=Math.max(1,Math.floor(rows.length/2));
+        else if(same(latest.days[rows[0].day],rows[0]))delete latest.days[rows[0].day];
+        latest.nextTry=Date.now()+1000;
+      }else{latest.nextTry=backoff(res,latest);latest.failures=(latest.failures||0)+1;}
+      store(KEY,latest);
+    }catch{
+      const latest=read();if(latest){latest.nextTry=backoff(null,latest);latest.failures=(latest.failures||0)+1;store(KEY,latest);}
+    }finally{clearTimeout(timeout);if(inFlight===controller)inFlight=null;schedule();}
   }
-  function toggle() {
-    if (read()) {
-      if(timer!==null){clearTimeout(timer);timer=null;}
-      if(inFlight)inFlight.abort();
-      clear(); // remove unsent measurements and identifiers
-    } else {
-      if(save({enabled:true,months:{},days:{},nextTry:0}))record();
+  const aggEmpty=()=>({sampleDay:'',pending:{},batch:null,nextTry:0,failures:0,limit:64});
+  const validMetric=(kind,value)=>(kind==='theme'&&['dark','light'].includes(value))||(kind==='accent'&&ACCENTS.includes(value))||(kind==='donation'&&['open','copy'].includes(value))||(kind==='song'&&/^s(?:00[1-9]|0[1-9]\d|[12]\d\d|3[0-5]\d|360)$/.test(value));
+  function aggRead(){
+    const a=get(AGG);return a&&a.pending&&typeof a.pending==='object'?a:aggEmpty();
+  }
+  function aggClean(a){
+    for(const [k,v] of Object.entries(a.pending)){const [day,kind,label]=k.split('|');if(!validDay(day)||!validMetric(kind,label)||!Number.isInteger(v)||v<1||v>500)delete a.pending[k];}
+    if(a.batch&&(!UUID.test(a.batch.batch)||!Array.isArray(a.batch.counts)||!a.batch.counts.every(r=>validDay(r.day)&&validMetric(r.kind,r.label)&&Number.isInteger(r.count)&&r.count>0&&r.count<=500)))a.batch=null;
+    if(!Number.isFinite(a.nextTry)||a.nextTry>Date.now()+MAX_WAIT)a.nextTry=0;
+    if(!Number.isInteger(a.limit)||a.limit<1||a.limit>64)a.limit=64;
+    return a;
+  }
+  function addMetric(a,kind,label){
+    if(!validMetric(kind,label))return;
+    const key=[dayNow(),kind,label].join('|');a.pending[key]=Math.min(500,(a.pending[key]||0)+1);
+  }
+  function sampleAppearance(){
+    try{
+      const a=aggClean(aggRead());if(a.sampleDay===dayNow()){aggSchedule();return;}
+      const theme=document.documentElement.getAttribute('data-theme')==='dark'?'dark':'light';
+      const accent=document.documentElement.getAttribute('data-accent')||'aqua';
+      addMetric(a,'theme',theme);addMetric(a,'accent',accent);
+      a.sampleDay=dayNow();if(store(AGG,a))aggSchedule();
+    }catch{}
+  }
+  function event(kind,label){
+    try{
+      if(!read(true)||document.visibilityState!=='visible'||!validMetric(kind,label))return;
+      const a=aggClean(aggRead());addMetric(a,kind,label);
+      if(store(AGG,a))aggSchedule();
+    }catch{}
+  }
+  function aggSchedule(){
+    if(aggTimer!==null||aggFlight||navigator.onLine===false||document.visibilityState!=='visible'||!read())return;
+    const a=aggRead();if(!a.batch&&!Object.keys(a.pending).length)return;
+    const delay=Math.max(1000,Math.min(MAX_WAIT,(Number(a.nextTry)||0)-Date.now()));
+    aggTimer=setTimeout(()=>{aggTimer=null;void aggFlush();},delay);
+  }
+  async function aggFlush(allowHidden=false){
+    if(aggFlight||navigator.onLine===false||(!allowHidden&&document.visibilityState!=='visible')||!read())return;
+    const a=aggClean(aggRead());if(a.nextTry>Date.now())return;
+    if(!a.batch){
+      const keys=Object.keys(a.pending).sort().slice(0,a.limit);if(!keys.length){store(AGG,a);return;}
+      a.batch={batch:newId(),counts:keys.map(k=>{const [day,kind,label]=k.split('|');return {day,kind,label,count:a.pending[k]};})};
+      for(const k of keys)delete a.pending[k];
     }
+    const batch=a.batch;
+    a.nextTry=Date.now()+15000;if(!store(AGG,a))return;
+    const controller=new AbortController();aggFlight=controller;
+    const timeout=setTimeout(()=>controller.abort(),8000);
+    try{
+      const res=await post('/aggregate',batch,controller);if(!read())return;
+      const latest=aggRead();if(latest.batch?.batch!==batch.batch)return;
+      if(res.status===204){latest.batch=null;latest.nextTry=0;latest.failures=0;latest.limit=64;}
+      else if(res.status===400){
+        if(batch.counts.length>1){
+          latest.limit=Math.max(1,Math.floor(batch.counts.length/2));
+          for(const r of batch.counts){const k=[r.day,r.kind,r.label].join('|');latest.pending[k]=Math.min(500,(latest.pending[k]||0)+r.count);}
+        }
+        latest.batch=null;latest.nextTry=Date.now()+1000;
+      }
+      else{latest.nextTry=backoff(res,latest);latest.failures=(latest.failures||0)+1;}
+      store(AGG,latest);
+    }catch{
+      if(read()){const latest=aggRead();if(latest.batch?.batch===batch.batch){latest.nextTry=backoff(null,latest);latest.failures=(latest.failures||0)+1;store(AGG,latest);}}
+    }finally{clearTimeout(timeout);if(aggFlight===controller)aggFlight=null;aggSchedule();}
+  }
+  function updateSwitch(){const b=document.getElementById('usage-toggle');if(b)b.setAttribute('aria-checked',String(!!read()));}
+  function toggle(){
+    if(read()){
+      if(timer!==null){clearTimeout(timer);timer=null;}
+      if(aggTimer!==null){clearTimeout(aggTimer);aggTimer=null;}
+      inFlight?.abort();aggFlight?.abort();
+      store(KEY,{enabled:false});remove(LEGACY);remove(AGG);
+    }else if(store(KEY,empty()))record();
     updateSwitch();
   }
-  function start() {
-    try {
-      const b=byId('usage-toggle'), row=byId('usage-settings-row');
-      if(!b || !row) return;
-      row.hidden=false;
-      updateSwitch();
-      b.addEventListener('click',()=>{try{toggle();}catch(_){}});
-      window.addEventListener('online',record);
+  function foreground(){record();schedule();aggSchedule();}
+  function leaving(){void flush(true);void aggFlush(true);}
+  function start(){
+    if(!OFFICIAL)return;
+    try{
+      const b=document.getElementById('usage-toggle'),row=document.getElementById('usage-settings-row');
+      if(row)row.hidden=false;
+      b?.addEventListener('click',toggle);
+      window.addEventListener('online',foreground);
       window.addEventListener('offline',record);
-      document.addEventListener('visibilitychange',record);
-      window.addEventListener('pageshow',record);
-      window.addEventListener('storage',e=>{if(e.key===KEY){updateSwitch();if(!read() && inFlight)inFlight.abort();}});
-      record();
-    } catch (_) {}
+      window.addEventListener('pageshow',foreground);
+      document.addEventListener('visibilitychange',()=>document.visibilityState==='visible'?foreground():leaving());
+      window.addEventListener('pagehide',leaving);
+      window.addEventListener('storage',e=>{if(e.key===KEY){updateSwitch();if(!read()){inFlight?.abort();aggFlight?.abort();}}});
+      foreground();updateSwitch();
+    }catch{}
   }
-  // No blocking network or storage on the app's startup path.
-  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>setTimeout(start,1200),{once:true});
-  else setTimeout(start,1200);
+  if(OFFICIAL){
+    if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});
+    else start();
+  }
+  return {event};
 })();

@@ -48,7 +48,7 @@ window.SONGBOOK_LANG.en = {
   donateUnavailable: "Donation details will be available soon.",
   sectionApp: "App",
   usageTitle: "Share usage statistics",
-  usageSub: "Optional. Shares daily online/offline activity, app version and display mode using a random monthly ID. No song or personal details. Stored for 90 days.",
+  usageSub: "On by default. Daily usage uses a random monthly ID. Theme, accent, donation button and song opens are counted separately as totals. You can turn this off. No names or individual song history are stored.",
   sectionAbout: "About",
   installTitle: "Install Next Gen Worship",
   installSub: "Add Next Gen Worship to your home screen for offline, app-like access",
@@ -80,3 +80,4 @@ window.SONGBOOK_LANG.en = {
   scriptureVerse: "Don't let anyone look down on you because you are young, but set an example for the believers in speech, in conduct, in love, in faith and in purity.",
   scriptureRef: "1 Timothy 4:12",
 };
+
