@@ -1,6 +1,6 @@
 // NGWorship v1: complete offline release cache.
 // The previous worker remains in control if any required asset fails to cache.
-const CACHE_VERSION = 'ngw-v1-shell-1.0.12';
+const CACHE_VERSION = 'ngw-v1-shell-1.0.13';
 const REQUIRED_OFFLINE = [
   "./",
   "./offline.html",
@@ -13,7 +13,6 @@ const REQUIRED_OFFLINE = [
   "./lang/eng.js",
   "./lang/kr.js",
   "./lang/mn.js",
-  "./lang/mn2.js",
   "./icons/about-logo.png",
   "./icons/app-icon-192.png",
   "./icons/app-icon-512.png",

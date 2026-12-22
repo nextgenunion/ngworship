@@ -6,7 +6,7 @@
 // manifest — nothing here needs to change.
 // =========================================================
 
-const APP_VERSION = 'v1.0.12';
+const APP_VERSION = 'v1.0.13';
 let pendingUpdateReload = false;
 
 // Non-destructive version backstop. Cache deletion can strand an installed
@@ -520,7 +520,8 @@ function loadPrefs() {
   });
 
   const savedLang = localStorage.getItem('sb-ui-lang');
-  const available = Object.keys(window.SONGBOOK_LANG || {});
+  // Exclude removed Traditional Mongolian even if an old cached script loads.
+  const available = Object.keys(window.SONGBOOK_LANG || {}).filter(code => code !== 'mn2');
   const preferredOrder = window.SONGBOOK_LANG_ORDER || [];
   const orderedLangs = [
     ...preferredOrder.filter(code => available.includes(code)),
@@ -528,6 +529,7 @@ function loadPrefs() {
   ];
   state.lang = (savedLang && available.includes(savedLang)) ? savedLang
     : (available.includes(window.SONGBOOK_DEFAULT_LANG) ? window.SONGBOOK_DEFAULT_LANG : orderedLangs[0]);
+  if (savedLang === 'mn2') localStorage.setItem('sb-ui-lang', state.lang);
   document.documentElement.setAttribute('lang', state.lang);
 
   const langSelect = document.getElementById('ui-lang-select');
@@ -578,8 +580,6 @@ function applyLanguage() {
     't-sectionApp': 'sectionApp',
     't-reloadTitle': 'reloadTitle',
     't-reloadSub': 'reloadSub',
-    't-usageTitle': 'usageTitle',
-    't-usageSub': 'usageSub',
     't-sectionAbout': 'sectionAbout',
     't-donateTitle': 'donateTitle',
     't-donatePageTitle': 'donateTitle',
@@ -1431,7 +1431,6 @@ const usageMetrics = (() => {
   const cutoff=()=>new Date(Date.now()-60*DAY).toISOString().slice(0,10);
   const store=(key,val)=>{try{localStorage.setItem(key,JSON.stringify(val));return true;}catch{return false;}};
   const get=key=>{try{return JSON.parse(localStorage.getItem(key)||'null');}catch{return null;}};
-  const remove=key=>{try{localStorage.removeItem(key);}catch{}};
   function newId(){
     if(typeof crypto.randomUUID==='function')return crypto.randomUUID();
     const b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;
@@ -1585,31 +1584,18 @@ const usageMetrics = (() => {
       if(read()){const latest=aggRead();if(latest.batch?.batch===batch.batch){latest.nextTry=backoff(null,latest);latest.failures=(latest.failures||0)+1;store(AGG,latest);}}
     }finally{clearTimeout(timeout);if(aggFlight===controller)aggFlight=null;aggSchedule();}
   }
-  function updateSwitch(){const b=document.getElementById('usage-toggle');if(b)b.setAttribute('aria-checked',String(!!read()));}
-  function toggle(){
-    if(read()){
-      if(timer!==null){clearTimeout(timer);timer=null;}
-      if(aggTimer!==null){clearTimeout(aggTimer);aggTimer=null;}
-      inFlight?.abort();aggFlight?.abort();
-      store(KEY,{enabled:false});remove(LEGACY);remove(AGG);
-    }else if(store(KEY,empty()))record();
-    updateSwitch();
-  }
   function foreground(){record();schedule();aggSchedule();}
   function leaving(){void flush(true);void aggFlush(true);}
   function start(){
     if(!OFFICIAL)return;
     try{
-      const b=document.getElementById('usage-toggle'),row=document.getElementById('usage-settings-row');
-      if(row)row.hidden=false;
-      b?.addEventListener('click',toggle);
       window.addEventListener('online',foreground);
       window.addEventListener('offline',record);
       window.addEventListener('pageshow',foreground);
       document.addEventListener('visibilitychange',()=>document.visibilityState==='visible'?foreground():leaving());
       window.addEventListener('pagehide',leaving);
-      window.addEventListener('storage',e=>{if(e.key===KEY){updateSwitch();if(!read()){inFlight?.abort();aggFlight?.abort();}}});
-      foreground();updateSwitch();
+      window.addEventListener('storage',e=>{if(e.key===KEY){if(!read()){inFlight?.abort();aggFlight?.abort();}}});
+      foreground();
     }catch{}
   }
   if(OFFICIAL){
