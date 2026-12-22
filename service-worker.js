@@ -1,6 +1,6 @@
 // NGWorship v1: complete offline release cache.
 // The previous worker remains in control if any required asset fails to cache.
-const CACHE_VERSION = 'ngw-v1-shell-1.0.13';
+const CACHE_VERSION = 'ngw-v1-shell-1.0.14';
 const REQUIRED_OFFLINE = [
   "./",
   "./offline.html",
@@ -225,7 +225,11 @@ self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
   if (event.request.mode === 'navigate' || event.request.destination === 'document') {
-    event.respondWith(navigationResponse(event));
+    // Only the app entry point needs the cached app shell. Let Pages return
+    // true HTTP 404 responses for invalid navigation paths.
+    if (['/', '/index.html', '/index'].includes(url.pathname)) {
+      event.respondWith(navigationResponse(event));
+    }
   } else if (url.pathname.includes('/data/')) {
     event.respondWith(dataResponse(event));
   } else {

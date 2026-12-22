@@ -1,0 +1,47 @@
+/* ============================================================
+   NGU DESIGN TOKENS — the one place to change colors & fonts.
+   Every other stylesheet reads these variables.
+
+   Fonts are hosted in /fonts (Rubik + Caveat). Both include the
+   Mongolian letters Ү and Ө, so headings never fall back to a
+   different typeface mid-word.
+   ============================================================ */
+
+@font-face{font-family:'Rubik';font-style:normal;font-display:swap;font-weight:300 900;src:url(../fonts/rubik-cyrillic-ext-wght-normal.woff2) format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F;}
+@font-face{font-family:'Rubik';font-style:normal;font-display:swap;font-weight:300 900;src:url(../fonts/rubik-cyrillic-wght-normal.woff2) format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116;}
+@font-face{font-family:'Rubik';font-style:normal;font-display:swap;font-weight:300 900;src:url(../fonts/rubik-latin-wght-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;}
+@font-face{font-family:'Caveat';font-style:normal;font-display:swap;font-weight:400 700;src:url(../fonts/caveat-cyrillic-ext-wght-normal.woff2) format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F;}
+@font-face{font-family:'Caveat';font-style:normal;font-display:swap;font-weight:400 700;src:url(../fonts/caveat-cyrillic-wght-normal.woff2) format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116;}
+@font-face{font-family:'Caveat';font-style:normal;font-display:swap;font-weight:400 700;src:url(../fonts/caveat-latin-wght-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;}
+
+:root{
+  color-scheme: light only;
+
+  /* Colors */
+  --blue:#15172e;      /* ink */
+  --blue-deep:#1F2BD1;
+  --sun:#FFD43B;       /* yellow: highlights, ticker, stickers */
+  --pink:#FF7EB6;      /* bubblegum */
+  --mint:#8CF0C6;
+  --navy:#15172e;      /* text + outlines */
+  --chalk:#f7f6f2;     /* paper */
+  --white:#FFFFFF;
+  --navy-soft:rgba(14,16,56,.78);   /* secondary text on light */
+  --white-soft:rgba(255,255,255,.86); /* secondary text on dark/blue */
+
+  /* Sticker look: outline + flat offset shadow */
+  --edge:var(--navy);
+  --line:2.5px;
+  --lift:6px 8px 0 var(--edge);
+  --lift-sm:4px 5px 0 var(--edge);
+
+  /* Shape */
+  --r-lg:36px;
+  --r-md:22px;
+  --r-sm:12px;
+
+  /* Type */
+  --display:'Rubik', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif;
+  --body:'Rubik', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif;
+  --hand:'Caveat', 'Segoe Print', cursive;
+}

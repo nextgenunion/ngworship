@@ -6,7 +6,7 @@
 // manifest — nothing here needs to change.
 // =========================================================
 
-const APP_VERSION = 'v1.0.13';
+const APP_VERSION = 'v1.0.14';
 let pendingUpdateReload = false;
 
 // Non-destructive version backstop. Cache deletion can strand an installed
