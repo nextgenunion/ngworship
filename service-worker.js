@@ -1,9 +1,8 @@
 // NGWorship v1: complete offline release cache.
 // The previous worker remains in control if any required asset fails to cache.
-const CACHE_VERSION = 'ngw-v1-shell-1.0.14';
+const CACHE_VERSION = 'ngw-v1-shell-1.0.15';
 const REQUIRED_OFFLINE = [
   "./",
-  "./offline.html",
   "./manifest.json",
   "./css/style.css",
   "./css/offline-fonts.css",
@@ -59,7 +58,7 @@ async function precacheAll() {
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
-    await precacheAll();
+    try { await precacheAll(); } catch (_) { await precacheAll(); }
     await self.skipWaiting();
   })());
 });

@@ -6,8 +6,9 @@
 // manifest — nothing here needs to change.
 // =========================================================
 
-const APP_VERSION = 'v1.0.14';
+const APP_VERSION = 'v1.0.15';
 let pendingUpdateReload = false;
+function autoReloadForUpdate(){try{sessionStorage.setItem('ngw_auto_reload',String(Date.now()))}catch{} window.location.reload();}
 
 // Non-destructive version backstop. Cache deletion can strand an installed
 // PWA offline, so never unregister the worker or wipe site caches on updates.
@@ -726,7 +727,7 @@ function showPage(name, opts = {}) {
   }
   if (pendingUpdateReload && name !== 'song-view') {
     pendingUpdateReload = false;
-    setTimeout(() => window.location.reload(), 0);
+    setTimeout(autoReloadForUpdate, 0);
   }
 }
 
@@ -1388,7 +1389,7 @@ function registerServiceWorker() {
     reloadedForUpdate = true;
     if (hadController) {
       if (state.currentPage === 'song-view') pendingUpdateReload = true;
-      else window.location.reload();
+      else autoReloadForUpdate();
     }
   });
 
@@ -1417,7 +1418,7 @@ function registerServiceWorker() {
 
 // First-party usage statistics. No song/donation details are attached to installation IDs.
 // Keep this isolated from song loading and offline shell installation.
-const usageMetrics = (() => {
+const legacyUsageMetrics = (() => {
   'use strict';
   const KEY='ngw_usage_v2', LEGACY='ngw_optional_usage_v1', AGG='ngw_aggregate_v1';
   const BASE='https://ngworship-usage.endhunter87.workers.dev';
@@ -1584,13 +1585,13 @@ const usageMetrics = (() => {
       if(read()){const latest=aggRead();if(latest.batch?.batch===batch.batch){latest.nextTry=backoff(null,latest);latest.failures=(latest.failures||0)+1;store(AGG,latest);}}
     }finally{clearTimeout(timeout);if(aggFlight===controller)aggFlight=null;aggSchedule();}
   }
-  function foreground(){record();schedule();aggSchedule();}
+  function foreground(){if(!get(KEY)&&get(LEGACY)?.enabled===true)read(true);schedule();aggSchedule();}
   function leaving(){void flush(true);void aggFlush(true);}
   function start(){
     if(!OFFICIAL)return;
     try{
       window.addEventListener('online',foreground);
-      window.addEventListener('offline',record);
+      
       window.addEventListener('pageshow',foreground);
       document.addEventListener('visibilitychange',()=>document.visibilityState==='visible'?foreground():leaving());
       window.addEventListener('pagehide',leaving);
@@ -1602,5 +1603,139 @@ const usageMetrics = (() => {
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});
     else start();
   }
+  return {event};
+})();
+
+// Hour-bucketed activity and separate aggregate usage. No raw song history or
+// song/donation/appearance values are written with installation identifiers.
+const usageMetrics = (() => {
+  'use strict';
+  const ORIGIN='https://worship.nextgenunion.uk', BASE='https://ngworship-usage.endhunter87.workers.dev';
+  const official=location.origin===ORIGIN;
+  const KEY='ngw_usage_v3', AGG='ngw_aggregate_v2', LEGACY='ngw_usage_v2';
+  const HOUR=3600000, LIMIT=32, MAX_AGE=60*24, MAX_WAIT=900000;
+  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const accents=['periwinkle','sage','lavender','aqua','cinnamon'];
+  const nowHour=()=>Math.floor(Date.now()/HOUR), localDay=()=>new Date(Date.now()+8*HOUR).toISOString().slice(0,10);
+  const get=k=>{try{return JSON.parse(localStorage.getItem(k)||'null')}catch{return null}};
+  const put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}};
+  const id=()=>crypto.randomUUID?.() || (()=>{const b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;const h=Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20)})();
+  const enabled=()=>official&&get(LEGACY)?.enabled!==false;
+  const visible=()=>document.visibilityState==='visible';
+  const validHour=h=>Number.isInteger(h)&&h>=nowHour()-MAX_AGE&&h<=nowHour();
+  const validMetric=(kind,label)=>kind==='open'&&label==='app'||kind==='theme'&&['dark','light'].includes(label)||kind==='accent'&&accents.includes(label)||kind==='donation'&&['open','copy'].includes(label)||kind==='song'&&/^s(?:00[1-9]|0[1-9]\d|[12]\d\d|3[0-5]\d|360)$/.test(label);
+  const same=(a,b)=>a&&Object.keys(b).every(k=>a[k]===b[k]);
+  let initialized=false, hiddenAt=null, boundaryTimer, timers={daily:null,agg:null}, flights={daily:null,agg:null};
+  function activity(){
+    let s=get(KEY);
+    if(!s||!s.rows||typeof s.rows!=='object')s={months:{},rows:{},nextTry:0,limit:LIMIT};
+    if(!s.months||typeof s.months!=='object')s.months={};
+    const month=localDay().slice(0,7),oldMonth=new Date(Date.now()-MAX_AGE*HOUR+8*HOUR).toISOString().slice(0,7);
+    for(const m of Object.keys(s.months))if(m<oldMonth||m>month||!uuid.test(s.months[m]))delete s.months[m];
+    if(!s.months[month])s.months[month]=id();
+    for(const [k,r] of Object.entries(s.rows))if(!r||!validHour(r.hour)||String(r.hour)!==k||!uuid.test(r.id)||!/^v\d{1,3}\.\d{1,3}\.\d{1,4}$/.test(r.version)||![r.online,r.offline,r.browser,r.pwa].every(v=>v===0||v===1)||!(r.online||r.offline)||!(r.browser||r.pwa))delete s.rows[k];
+    if(!Number.isInteger(s.limit)||s.limit<1||s.limit>LIMIT)s.limit=LIMIT;
+    if(!Number.isFinite(s.nextTry)||s.nextTry>Date.now()+MAX_WAIT)s.nextTry=0;
+    return s;
+  }
+  function aggregate(){
+    let a=get(AGG);
+    if(!a||!a.pending||typeof a.pending!=='object')a={sampleDay:'',pending:{},batch:null,nextTry:0,failures:0,limit:64};
+    for(const [k,n] of Object.entries(a.pending)){const [h,kind,label]=k.split('|');if(!validHour(Number(h))||!validMetric(kind,label)||!Number.isInteger(n)||n<1||n>500)delete a.pending[k]}
+    if(a.batch&&(!uuid.test(a.batch.batch)||!Array.isArray(a.batch.counts)||!a.batch.counts.length||a.batch.counts.length>64||!a.batch.counts.every(r=>validHour(r.hour)&&validMetric(r.kind,r.label)&&Number.isInteger(r.count)&&r.count>0&&r.count<=500)))a.batch=null;
+    if(!Number.isInteger(a.limit)||a.limit<1||a.limit>64)a.limit=64;
+    if(!Number.isFinite(a.nextTry)||a.nextTry>Date.now()+MAX_WAIT)a.nextTry=0;
+    return a;
+  }
+  function add(a,kind,label){const k=[nowHour(),kind,label].join('|');a.pending[k]=Math.min(500,(a.pending[k]||0)+1)}
+  function event(kind,label){
+    try{if(!enabled()||!visible()||!validMetric(kind,label))return;const a=aggregate();add(a,kind,label);if(put(AGG,a))schedule('agg')}catch{}
+  }
+  function sample(){
+    const a=aggregate();if(a.sampleDay===localDay())return;
+    add(a,'theme',document.documentElement.getAttribute('data-theme')==='dark'?'dark':'light');
+    const accent=document.documentElement.getAttribute('data-accent')||'aqua';
+    if(accents.includes(accent))add(a,'accent',accent);
+    a.sampleDay=localDay();if(put(AGG,a))schedule('agg');
+  }
+  function record(){
+    if(!enabled()||!visible())return;
+    try{
+      const s=activity(),hour=nowHour(),old=s.rows[hour];
+      const pwa=Boolean(navigator.standalone||window.matchMedia('(display-mode: standalone)').matches||window.matchMedia('(display-mode: fullscreen)').matches);
+      const r={hour,id:s.months[localDay().slice(0,7)],online:navigator.onLine===false?0:1,offline:navigator.onLine===false?1:0,browser:pwa?0:1,pwa:pwa?1:0,version:APP_VERSION};
+      if(old&&old.id===r.id)for(const k of ['online','offline','browser','pwa'])r[k]=Math.max(old[k],r[k]);
+      s.rows[hour]={...r,dirty:!old||old.dirty||!same(old,r)};
+      // Retain the current clean bucket for deduplication, not old observations.
+      for(const [k,v] of Object.entries(s.rows))if(Number(k)!==hour&&!v.dirty)delete s.rows[k];
+      if(put(KEY,s)){schedule('daily');sample()}
+    }catch{}
+  }
+  function schedule(kind){
+    if(!enabled()||!visible()||navigator.onLine===false||timers[kind]!=null||flights[kind])return;
+    try{const s=kind==='daily'?activity():aggregate();
+      if(kind==='daily'?!Object.values(s.rows).some(r=>r.dirty):!s.batch&&!Object.keys(s.pending).length)return;
+      const ms=Math.max(kind==='agg'?1000:0,Math.min(MAX_WAIT,(s.nextTry||0)-Date.now()));
+      timers[kind]=setTimeout(()=>{timers[kind]=null;void flush(kind)},ms);
+    }catch{}
+  }
+  function backoff(r,s){const retry=Number(r?.headers?.get('Retry-After'));return Date.now()+Math.min(MAX_WAIT,r?.status===429?(retry>0?retry*1000:MAX_WAIT):30000*2**Math.min(5,s.failures||0))}
+  async function flush(kind,hidden=false){
+    if(!enabled()||navigator.onLine===false||(!hidden&&!visible())||flights[kind])return;
+    let s,body,key=kind==='daily'?KEY:AGG;
+    try{
+      s=kind==='daily'?activity():aggregate();if(s.nextTry>Date.now())return;
+      if(kind==='daily'){body=Object.values(s.rows).filter(r=>r.dirty).sort((a,b)=>a.hour-b.hour).slice(0,s.limit).map(({dirty,...r})=>r);if(!body.length)return}
+      else{
+        if(!s.batch){const keys=Object.keys(s.pending).sort().slice(0,s.limit);if(!keys.length)return;
+          s.batch={batch:id(),counts:keys.map(k=>{const [h,kind,label]=k.split('|');return {hour:Number(h),kind,label,count:s.pending[k]}})};
+          keys.forEach(k=>delete s.pending[k]);
+        }body=s.batch;
+      }
+      s.nextTry=Date.now()+15000;if(!put(key,s))return;
+    }catch{return}
+    const c=new AbortController();flights[kind]=c;const t=setTimeout(()=>c.abort(),8000);
+    try{
+      const r=await fetch(BASE+(kind==='daily'?'/collect-v2':'/aggregate-v2'),{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(body),credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',keepalive:true,signal:c.signal});
+      if(!enabled())return;
+      const latest=kind==='daily'?activity():aggregate();
+      if(kind==='agg'&&latest.batch?.batch!==body.batch)return;
+      if(r.status===204){
+        if(kind==='daily'){for(const row of body)if(same(latest.rows[row.hour],row))latest.rows[row.hour].dirty=false;latest.limit=LIMIT}
+        else{latest.batch=null;latest.limit=64}
+        latest.nextTry=0;latest.failures=0;
+      } else if(r.status===400){
+        if(kind==='daily'){if(body.length>1)latest.limit=Math.max(1,Math.floor(body.length/2));else if(same(latest.rows[body[0].hour],body[0]))delete latest.rows[body[0].hour]}
+        else{if(body.counts.length>1){latest.limit=Math.max(1,Math.floor(body.counts.length/2));for(const x of body.counts){const k=[x.hour,x.kind,x.label].join('|');latest.pending[k]=Math.min(500,(latest.pending[k]||0)+x.count)}}latest.batch=null}
+        latest.nextTry=Date.now()+1000;
+      }else{latest.nextTry=backoff(r,latest);latest.failures=(latest.failures||0)+1}
+      put(key,latest);
+    }catch{const latest=kind==='daily'?activity():aggregate();if(kind==='daily'||latest.batch?.batch===body.batch){latest.nextTry=backoff(null,latest);latest.failures=(latest.failures||0)+1;put(key,latest)}}
+    finally{clearTimeout(t);flights[kind]=null;schedule(kind)}
+  }
+  // One fresh foreground launch, plus a resume after at least 30 minutes
+  // backgrounded. Quick tab-switches do not inflate openings. Hour check
+  // catches an app left open across local midnight, including offline.
+  function foreground(){
+    if(!enabled()||!visible())return;
+    if(!initialized){
+      initialized=true;let updateReload=false;
+      try{const marker=Number(sessionStorage.getItem('ngw_auto_reload'));sessionStorage.removeItem('ngw_auto_reload');updateReload=marker>0&&Date.now()-marker>=0&&Date.now()-marker<300000}catch{}
+      if(!updateReload)event('open','app');
+    }else if(hiddenAt!==null&&Date.now()-hiddenAt>=30*60000)event('open','app');
+    hiddenAt=null;record();schedule('daily');schedule('agg');
+    clearTimeout(boundaryTimer);boundaryTimer=setTimeout(foreground,HOUR-Date.now()%HOUR+25);
+  }
+  function leaving(){
+    if(hiddenAt===null)hiddenAt=Date.now();
+    clearTimeout(boundaryTimer);void flush('daily',true);void flush('agg',true);
+  }
+  function start(){if(!official)return;
+    window.addEventListener('online',foreground);window.addEventListener('offline',record);
+    window.addEventListener('pageshow',foreground);window.addEventListener('pagehide',leaving);
+    document.addEventListener('visibilitychange',()=>visible()?foreground():leaving());
+    foreground();
+  }
+  if(official){if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start()}
   return {event};
 })();
