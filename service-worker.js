@@ -1,6 +1,6 @@
 // NGWorship v1: complete offline release cache.
 // The previous worker remains in control if any required asset fails to cache.
-const CACHE_VERSION = 'ngw-v1-shell-1.0.15';
+const CACHE_VERSION = 'ngw-v1-shell-1.0.16';
 const REQUIRED_OFFLINE = [
   "./",
   "./manifest.json",

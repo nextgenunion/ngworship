@@ -6,7 +6,7 @@
 // manifest — nothing here needs to change.
 // =========================================================
 
-const APP_VERSION = 'v1.0.15';
+const APP_VERSION = 'v1.0.16';
 let pendingUpdateReload = false;
 function autoReloadForUpdate(){try{sessionStorage.setItem('ngw_auto_reload',String(Date.now()))}catch{} window.location.reload();}
 
@@ -1631,8 +1631,15 @@ const usageMetrics = (() => {
     if(!s||!s.rows||typeof s.rows!=='object')s={months:{},rows:{},nextTry:0,limit:LIMIT};
     if(!s.months||typeof s.months!=='object')s.months={};
     const month=localDay().slice(0,7),oldMonth=new Date(Date.now()-MAX_AGE*HOUR+8*HOUR).toISOString().slice(0,7);
+    // Adopt the latest existing monthly ID once, then keep it across month
+    // boundaries. Pending hour rows keep their original IDs for upload/retry.
+    if(!uuid.test(s.installationId)){
+      const latestMonth=Object.keys(s.months).filter(m=>/^\d{4}-\d{2}$/.test(m)&&m<=month&&uuid.test(s.months[m])).sort().pop();
+      s.installationId=latestMonth?s.months[latestMonth]:id();
+    }
     for(const m of Object.keys(s.months))if(m<oldMonth||m>month||!uuid.test(s.months[m]))delete s.months[m];
-    if(!s.months[month])s.months[month]=id();
+    // Keep the current-month mapping for an older tab during the update.
+    s.months[month]=s.installationId;
     for(const [k,r] of Object.entries(s.rows))if(!r||!validHour(r.hour)||String(r.hour)!==k||!uuid.test(r.id)||!/^v\d{1,3}\.\d{1,3}\.\d{1,4}$/.test(r.version)||![r.online,r.offline,r.browser,r.pwa].every(v=>v===0||v===1)||!(r.online||r.offline)||!(r.browser||r.pwa))delete s.rows[k];
     if(!Number.isInteger(s.limit)||s.limit<1||s.limit>LIMIT)s.limit=LIMIT;
     if(!Number.isFinite(s.nextTry)||s.nextTry>Date.now()+MAX_WAIT)s.nextTry=0;
@@ -1663,7 +1670,8 @@ const usageMetrics = (() => {
     try{
       const s=activity(),hour=nowHour(),old=s.rows[hour];
       const pwa=Boolean(navigator.standalone||window.matchMedia('(display-mode: standalone)').matches||window.matchMedia('(display-mode: fullscreen)').matches);
-      const r={hour,id:s.months[localDay().slice(0,7)],online:navigator.onLine===false?0:1,offline:navigator.onLine===false?1:0,browser:pwa?0:1,pwa:pwa?1:0,version:APP_VERSION};
+      // A still-open older tab may already have recorded this hour. Keep that row's ID.
+      const r={hour,id:old?.id||s.installationId,online:navigator.onLine===false?0:1,offline:navigator.onLine===false?1:0,browser:pwa?0:1,pwa:pwa?1:0,version:APP_VERSION};
       if(old&&old.id===r.id)for(const k of ['online','offline','browser','pwa'])r[k]=Math.max(old[k],r[k]);
       s.rows[hour]={...r,dirty:!old||old.dirty||!same(old,r)};
       // Retain the current clean bucket for deduplication, not old observations.
